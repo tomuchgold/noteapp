@@ -11,12 +11,14 @@ permissions:
 
 jobs:
   build:
+    # v0.31 CI 修复：macOS job 曾被平台在 15 分钟处取消，显式放宽超时上限
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          # macOS Apple Silicon
-          - platform: macos-latest
+          # macOS Apple Silicon（固定到已验证可用的镜像，避免 latest 漂移）
+          - platform: macos-15
             args: "--target aarch64-apple-darwin"
           # Windows x64
           - platform: windows-latest
@@ -62,6 +64,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 3CPU/7GB 的 arm64 runner 上限制并行编译，降低内存峰值
+          CARGO_BUILD_JOBS: "2"
         with:
           tagName: v__VERSION__
           releaseName: "NotePP v__VERSION__"
