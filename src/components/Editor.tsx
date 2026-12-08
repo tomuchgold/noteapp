@@ -89,6 +89,8 @@ interface Props {
   onWebSearch?: (text: string) => void;
   /** 右键「在 NotePP 中搜索」：打开查找浮窗并填入选中文字 */
   onFindInNote?: (text: string) => void;
+  /** v0.31：剪贴板图片粘贴——返回已落盘的相对引用；返回 null 表示非图片/失败 */
+  onPasteImage?: (data: { base64: string; mime: string }) => Promise<string | null>;
 }
 
 const languageComp = new Compartment();
@@ -363,8 +365,67 @@ export default function Editor({
   onInsertMedia,
   onWebSearch,
   onFindInNote,
+  onPasteImage,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const onPasteImageRef = useRef(onPasteImage);
+  onPasteImageRef.current = onPasteImage;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+
+  // v0.31：剪贴板图片粘贴——捕获阶段拦截，优先于 CodeMirror 默认文本粘贴；
+  // 图片经上层落盘后，在原选区位置插入 Markdown 引用（文字粘贴完全不走这里）。
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const onPaste = async (e: ClipboardEvent) => {
+      if (readOnlyRef.current || !onPasteImageRef.current) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      let found: File | null = null;
+      let mime = "image/png";
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.kind === "file" && it.type.startsWith("image/")) {
+          found = it.getAsFile();
+          mime = it.type || "image/png";
+          break;
+        }
+      }
+      if (!found) return; // 普通文字：交给 CodeMirror 默认处理
+      const imageFile = found;
+      e.preventDefault();
+      e.stopPropagation();
+      const view = viewRef.current;
+      if (!view) return;
+      const sel = view.state.selection.main;
+      const from = Math.min(sel.from, sel.to);
+      const to = Math.max(sel.from, sel.to);
+      try {
+        const b64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const s = String(reader.result ?? "");
+            resolve(s.slice(s.indexOf(",") + 1));
+          };
+          reader.onerror = () => reject(new Error("读取剪贴板图片失败"));
+          reader.readAsDataURL(imageFile);
+        });
+        const rel = await onPasteImageRef.current({ base64: b64, mime });
+        if (!rel) return;
+        const snippet = `![clipboard](${rel})`;
+        view.dispatch({
+          changes: { from, to, insert: snippet },
+          selection: { anchor: from + snippet.length },
+          scrollIntoView: true,
+        });
+      } catch (err) {
+        alert(`粘贴图片失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+    host.addEventListener("paste", onPaste, true);
+    return () => host.removeEventListener("paste", onPaste, true);
+  }, []);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onCursorRef = useRef(onCursor);

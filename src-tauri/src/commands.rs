@@ -329,6 +329,39 @@ pub fn save_image_b64(doc_path: String, b64: String, ext: String) -> Result<Stri
     Ok(format!("media/{}", dest.file_name().unwrap().to_string_lossy()))
 }
 
+/// v0.31：剪贴板图片落盘到文档旁 media/ 目录，返回相对引用 media/clipboard-<时间戳>.<ext>。
+/// 与生图落盘分开命名，便于识别来源。
+#[tauri::command]
+pub fn save_clipboard_image_b64(doc_path: String, b64: String, ext: String) -> Result<String, String> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let safe_ext = {
+        let lower = ext.to_lowercase();
+        let e = lower.strip_prefix('.').unwrap_or(&lower);
+        match e {
+            "png" | "jpg" | "jpeg" | "webp" | "gif" => e.to_string(),
+            _ => "png".to_string(),
+        }
+    };
+    let doc_dir = Path::new(&doc_path)
+        .parent()
+        .ok_or_else(|| "无法确定文档目录".to_string())?;
+    let media_dir = doc_dir.join("media");
+    fs::create_dir_all(&media_dir).map_err(|e| format!("创建 media 目录失败：{}", e))?;
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut dest = media_dir.join(format!("clipboard-{}.{}", ts, safe_ext));
+    let mut seq = 1;
+    while dest.exists() {
+        dest = media_dir.join(format!("clipboard-{}-{}.{}", ts, seq, safe_ext));
+        seq += 1;
+    }
+    let bytes = decode_b64(&b64).map_err(|e| format!("base64 解码失败：{}", e))?;
+    fs::write(&dest, &bytes).map_err(|e| format!("写入图片失败：{}", e))?;
+    Ok(format!("media/{}", dest.file_name().unwrap().to_string_lossy()))
+}
+
 /// 宽容的 base64 解码（容忍 data URL、空白与 URL-safe 变体）
 fn decode_b64(s: &str) -> Result<Vec<u8>, String> {
     const STD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

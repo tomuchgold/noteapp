@@ -141,6 +141,11 @@ export function saveImageB64(docPath: string, b64: string, ext: string): Promise
   return invoke("save_image_b64", { docPath, b64, ext });
 }
 
+/** v0.31：剪贴板图片落盘到文档旁 media/，返回 media/clipboard-*.ext */
+export function saveClipboardImageB64(docPath: string, b64: string, ext: string): Promise<string> {
+  return invoke<string>("save_clipboard_image_b64", { docPath, b64, ext });
+}
+
 /** v0.30：读取任意文件为 base64（导出 HTML 内嵌媒体用）；浏览器/测试环境抛错 */
 export function readFileBase64(path: string): Promise<string> {
   return invoke<string>("read_file_base64", { path });

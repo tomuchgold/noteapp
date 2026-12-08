@@ -78,6 +78,7 @@ import {
   openDirectoryDialog,
   copyMediaFile,
   saveImageB64,
+  saveClipboardImageB64,
   searchInFolder,
   pathIsDir,
   makeDir,
@@ -1524,6 +1525,39 @@ export default function App() {
   useEffect(() => {
     tabsRef.current = tabs;
   }, [tabs]);
+
+  /** v0.31：剪贴板图片粘贴——落盘到文档旁 media/，返回相对引用；文字粘贴不经过这里 */
+  const handlePasteImage = useCallback(
+    async (data: { base64: string; mime: string }, tabId: string): Promise<string | null> => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (!tab) {
+        alert("请先打开一个文档，再粘贴图片。");
+        return null;
+      }
+      if (tab.readOnly) {
+        alert("只读文档不支持粘贴图片。");
+        return null;
+      }
+      if (!tab.path) {
+        alert("文档尚未保存。请先用 Ctrl+S 保存文档，剪贴板图片会保存到文档旁的 media/ 目录。");
+        return null;
+      }
+      const ext =
+        ({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" } as Record<string, string>)[
+          data.mime.toLowerCase()
+        ] ?? "png";
+      try {
+        const rel = await saveClipboardImageB64(tab.path, data.base64, ext);
+        // media/ 目录可能新建 → 刷新文件夹树
+        if (folderRoot && isUnderFolderRoot(tab.path, folderRoot)) setFolderReloadKey((k) => k + 1);
+        return rel;
+      } catch (e) {
+        alert(`粘贴图片失败：${e instanceof Error ? e.message : String(e)}`);
+        return null;
+      }
+    },
+    [folderRoot, isUnderFolderRoot]
+  );
   const diskStamps = useRef<Map<string, string>>(new Map());
   /** 有未保存修改的标签发现磁盘被改 → 弹窗询问 */
   const [reloadPrompt, setReloadPrompt] = useState<string | null>(null);
@@ -2386,6 +2420,7 @@ export default function App() {
               onInsertMedia={() => void pickAndInsertMedia()}
               onWebSearch={handleWebSearch}
               onFindInNote={openFindWith}
+              onPasteImage={(d) => handlePasteImage(d, activeTab.id)}
             />
             </>
             )
@@ -2424,6 +2459,7 @@ export default function App() {
             renderMedia={editorSettings.renderMedia}
             onWebSearch={handleWebSearch}
             onFindInNote={openFindWith}
+            onPasteImage={(d) => handlePasteImage(d, splitTab.id)}
           />
         </div>
       )}
