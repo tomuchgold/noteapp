@@ -121,8 +121,8 @@ check("插入图片引用 ![]", txt1.includes("![photo1](media/photo1.png)"), ""
 await page.evaluate(() => {
   window.__dialogResult = ["/media/clip2.mp4"];
 });
-const box = await page.locator(".cm-content").boundingBox();
-await page.mouse.click(box.x + 60, box.y + 10, { button: "right" });
+// v0.32：右键普通文本行（end）验证无选区插入入口；右键图片会弹图片菜单（另测）
+await page.locator(".cm-line").filter({ hasText: /^end$/ }).first().click({ button: "right" });
 await page.waitForTimeout(200);
 const menuVisible = await page.locator(".ai-menu").isVisible().catch(() => false);
 check("无选区右键弹出插入菜单", menuVisible);

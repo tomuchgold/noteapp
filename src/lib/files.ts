@@ -63,7 +63,7 @@ export async function pickMediaDialog(): Promise<string[] | null> {
   const res = await open({
     multiple: true,
     filters: [
-      { name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico"] },
+      { name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico", "heic", "heif"] },
       { name: "音频", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus"] },
       { name: "视频", extensions: ["mp4", "webm", "mov", "avi", "mkv", "m4v"] },
       { name: "所有文件", extensions: ["*"] },
@@ -131,6 +131,19 @@ export function readFileChunk(path: string, offset: number, length: number): Pro
  */
 export function copyMediaFile(src: string, docPath: string): Promise<string> {
   return invoke("copy_media_file", { src, docPath });
+}
+
+/** v0.32：把本地文件另存到任意路径（图片右键「另存为」用） */
+export function saveFileAs(src: string, dest: string): Promise<void> {
+  return invoke("save_file_as", { src, dest });
+}
+
+/**
+ * v0.32：HEIC/HEIF 转 PNG 后落盘到文档旁 media/，返回相对引用 media/heic-xxx.png。
+ * macOS 用 sips，Linux/Windows 需 ImageMagick；失败时 Rust 返回友好提示。
+ */
+export function convertHeic(src: string, docPath: string): Promise<string> {
+  return invoke("convert_heic", { src, docPath });
 }
 
 /**

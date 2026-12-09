@@ -34,8 +34,9 @@ import {
 } from "./lib/keymap";
 import { loadTtsConfig, speak, stopSpeaking } from "./lib/tts";
 import { printDocument } from "./lib/print";
-import { mediaKindOf } from "./lib/mediaView";
+import { mediaKindOf, resolveMediaPath, type MediaEventDetail } from "./lib/mediaView";
 import MediaViewer from "./components/MediaViewer";
+import Lightbox from "./components/Lightbox";
 import {
   applyCase,
   DEFAULT_OPTIONS,
@@ -77,6 +78,8 @@ import {
   getRecent,
   openDirectoryDialog,
   copyMediaFile,
+  convertHeic,
+  saveFileAs,
   saveImageB64,
   saveClipboardImageB64,
   searchInFolder,
@@ -103,6 +106,7 @@ import {
   type LayoutState,
 } from "./lib/layout";
 import { clampSettings, effectiveFontSize, loadSettings, saveSettings, UI_SCALE_MAX, UI_SCALE_MIN, ZOOM_STEP, type EditorSettings } from "./lib/settings";
+import { useClampMenu } from "./lib/clampMenu";
 import { maybeAutoBackup } from "./lib/backup";
 import { findTheme, themeUiVars } from "./lib/themes";
 import {
@@ -974,16 +978,20 @@ export default function App() {
       const ext = (file.split(".").pop() ?? "").toLowerCase();
       const stem = file.replace(/\.[^.]+$/, "");
       try {
+        // v0.32：HEIC/HEIF 先转 PNG（转码后落盘到 media/，与归档策略无关）
+        const isHeic = ext === "heic" || ext === "heif";
         // 归档策略：copy=复制到文档旁 media/；relative=直接相对路径引用原位置
-        const rel =
-          editorSettings.mediaMode === "copy"
-            ? await copyMediaFile(srcPath, activeTab.path)
-            : mediaRelativeRef(srcPath, activeTab.path);
+        const rel = isHeic
+          ? await convertHeic(srcPath, activeTab.path)
+          : editorSettings.mediaMode === "copy"
+          ? await copyMediaFile(srcPath, activeTab.path)
+          : mediaRelativeRef(srcPath, activeTab.path);
         // media/ 目录可能新建 → 刷新文件夹树
-        if (editorSettings.mediaMode === "copy" && folderRoot && isUnderFolderRoot(activeTab.path, folderRoot))
+        if ((editorSettings.mediaMode === "copy" || isHeic) && folderRoot && isUnderFolderRoot(activeTab.path, folderRoot))
           setFolderReloadKey((k) => k + 1);
         let snippet: string;
-        if (MEDIA_IMG.has(ext)) snippet = `![${stem}](${rel})`;
+        if (isHeic) snippet = `![${stem}](${rel})`;
+        else if (MEDIA_IMG.has(ext)) snippet = `![${stem}](${rel})`;
         else if (MEDIA_AUDIO.has(ext)) snippet = `\n<audio controls src="${rel}"></audio>\n`;
         else if (MEDIA_VIDEO.has(ext)) snippet = `\n<video controls width="480" src="${rel}"></video>\n`;
         else snippet = `\n[📎 ${file}](${rel})\n`;
@@ -1542,9 +1550,14 @@ export default function App() {
         alert("文档尚未保存。请先用 Ctrl+S 保存文档，剪贴板图片会保存到文档旁的 media/ 目录。");
         return null;
       }
+      const mime = data.mime.toLowerCase();
+      if (mime.includes("heic") || mime.includes("heif")) {
+        alert("剪贴板里是 HEIC 图片，暂不支持直接粘贴。请先把图片存成文件，再拖入或「插入媒体」，应用会自动转成 PNG。");
+        return null;
+      }
       const ext =
         ({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" } as Record<string, string>)[
-          data.mime.toLowerCase()
+          mime
         ] ?? "png";
       try {
         const rel = await saveClipboardImageB64(tab.path, data.base64, ext);
@@ -1558,6 +1571,164 @@ export default function App() {
     },
     [folderRoot, isUnderFolderRoot]
   );
+
+  // ---------- v0.32：图片灯箱 + 右键菜单 ----------
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
+  const [mediaMenu, setMediaMenu] = useState<
+    (MediaEventDetail & { absPath: string | null; tabPath: string | null }) | null
+  >(null);
+  const mediaMenuRef = useClampMenu([mediaMenu]);
+
+  /** 根据 tabId 找到所属 tab 及其目录 */
+  const mediaTabInfo = useCallback((tabId: string | null) => {
+    const tab = tabsRef.current.find((t) => t.id === tabId) ?? tabsRef.current.find((t) => t.id === activeId);
+    return { tab: tab ?? null, docDir: tab?.path ? dirName(tab.path) : null, tabPath: tab?.path ?? null };
+  }, [activeId]);
+
+  useEffect(() => {
+    const onLightbox = (e: Event) => {
+      const d = (e as CustomEvent<MediaEventDetail>).detail;
+      if (!d) return;
+      setLightbox({ src: d.src, alt: d.alt });
+    };
+    const onContext = (e: Event) => {
+      const d = (e as CustomEvent<MediaEventDetail>).detail;
+      if (!d) return;
+      const { docDir, tabPath } = mediaTabInfo(d.tabId);
+      setMediaMenu({ ...d, absPath: resolveMediaPath(d.ref, docDir), tabPath });
+    };
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement)?.closest?.(".media-context-menu")) setMediaMenu(null);
+    };
+    window.addEventListener("notepp.media-lightbox", onLightbox);
+    window.addEventListener("notepp.media-context", onContext);
+    document.addEventListener("mousedown", onDocMouseDown);
+    return () => {
+      window.removeEventListener("notepp.media-lightbox", onLightbox);
+      window.removeEventListener("notepp.media-context", onContext);
+      document.removeEventListener("mousedown", onDocMouseDown);
+    };
+  }, [mediaTabInfo]);
+
+  /** 精确替换/删除目标 tab 中某条图片引用（按 ref 文本定位，避开光标 remount 竞态） */
+  const editMediaRef = useCallback(
+    (tabId: string | null, ref: string, newRef: string | null) => {
+      const tid = tabId ?? activeId;
+      if (!tid) return;
+      setTabs((ts) =>
+        ts.map((t) => {
+          if (t.id !== tid) return t;
+          const c = t.content ?? "";
+          const needle = `](${ref})`;
+          const at = c.indexOf(needle);
+          if (at < 0) return t;
+          const start = c.lastIndexOf("![", at);
+          const from = start >= 0 && at - start < 300 ? start : at;
+          const end = at + needle.length;
+          if (newRef === null) {
+            // 删除整行（含其后换行），避免留下空引用
+            let dFrom = from;
+            let dTo = end;
+            while (dFrom > 0 && c[dFrom - 1] !== "\n") dFrom--;
+            if (dTo < c.length && c[dTo] === "\n") dTo++;
+            return { ...t, content: c.slice(0, dFrom) + c.slice(dTo), dirty: true };
+          }
+          const altStart = c.indexOf("[", from + 2);
+          const alt = altStart >= 0 && altStart < at ? c.slice(altStart + 1, at - 1) : "";
+          const snippet = `![${alt}](${newRef})`;
+          return { ...t, content: c.slice(0, from) + snippet + c.slice(end), dirty: true };
+        })
+      );
+    },
+    [activeId]
+  );
+
+  /** 图片右键动作 */
+  const mediaMenuAct = {
+    view: () => {
+      const m = mediaMenu;
+      setMediaMenu(null);
+      if (m) setLightbox({ src: m.src, alt: m.alt || baseName(m.ref) });
+    },
+    reveal: () => {
+      const m = mediaMenu;
+      setMediaMenu(null);
+      if (!m?.absPath) return alert("未保存的文档无法在系统中定位，请先保存文档。");
+      void revealInOS(m.absPath).catch((e) => alert(`定位失败：${e}`));
+    },
+    openDefault: () => {
+      const m = mediaMenu;
+      setMediaMenu(null);
+      if (!m?.absPath) return alert("未保存的文档无法打开，请先保存文档。");
+      void openPathDefault(m.absPath).catch((e) => alert(`打开失败：${e}`));
+    },
+    copyRef: () => {
+      const m = mediaMenu;
+      setMediaMenu(null);
+      if (!m) return;
+      void navigator.clipboard.writeText(`![${m.alt}](${m.ref})`).catch((e) => alert(`复制失败：${e}`));
+    },
+    saveAs: () => {
+      const m = mediaMenu;
+      setMediaMenu(null);
+      if (!m?.absPath) return alert("未保存的文档无法另存，请先保存文档。");
+      void (async () => {
+        try {
+          const dest = await saveFileDialog(baseName(m.absPath!));
+          if (!dest) return;
+          await saveFileAs(m.absPath!, dest);
+        } catch (e) {
+          alert(`另存失败：${e instanceof Error ? e.message : String(e)}`);
+        }
+      })();
+    },
+    replace: () => {
+      const m = mediaMenu;
+      setMediaMenu(null);
+      if (!m || !m.tabPath) return alert("未保存的文档无法替换图片，请先保存文档。");
+      void (async () => {
+        try {
+          const paths = await pickMediaDialog();
+          const src = paths?.[0];
+          if (!src) return;
+          const ext = (src.split(".").pop() ?? "").toLowerCase();
+          const isHeic = ext === "heic" || ext === "heif";
+          const rel = isHeic
+            ? await convertHeic(src, m.tabPath!)
+            : await copyMediaFile(src, m.tabPath!);
+          editMediaRef(m.tabId, m.ref, rel);
+        } catch (e) {
+          alert(`替换图片失败：${e instanceof Error ? e.message : String(e)}`);
+        }
+      })();
+    },
+    renameAlt: () => {
+      const m = mediaMenu;
+      setMediaMenu(null);
+      if (!m) return;
+      const next = window.prompt("修改图片说明文字（alt）：", m.alt || "");
+      if (next === null) return;
+      const needle = `![${m.alt}](${m.ref})`;
+      const tid = m.tabId ?? activeId;
+      if (!tid) return;
+      setTabs((ts) =>
+        ts.map((t) => {
+          if (t.id !== tid) return t;
+          const c = t.content ?? "";
+          const at = c.indexOf(needle);
+          if (at < 0) return t;
+          const snippet = `![${next}](${m.ref})`;
+          return { ...t, content: c.slice(0, at) + snippet + c.slice(at + needle.length), dirty: true };
+        })
+      );
+    },
+    remove: () => {
+      const m = mediaMenu;
+      setMediaMenu(null);
+      if (m) editMediaRef(m.tabId, m.ref, null);
+    },
+  };
+
   const diskStamps = useRef<Map<string, string>>(new Map());
   /** 有未保存修改的标签发现磁盘被改 → 弹窗询问 */
   const [reloadPrompt, setReloadPrompt] = useState<string | null>(null);
@@ -2421,6 +2592,7 @@ export default function App() {
               onWebSearch={handleWebSearch}
               onFindInNote={openFindWith}
               onPasteImage={(d) => handlePasteImage(d, activeTab.id)}
+              tabId={activeTab.id}
             />
             </>
             )
@@ -2460,6 +2632,7 @@ export default function App() {
             onWebSearch={handleWebSearch}
             onFindInNote={openFindWith}
             onPasteImage={(d) => handlePasteImage(d, splitTab.id)}
+            tabId={splitTab.id}
           />
         </div>
       )}
@@ -2948,6 +3121,30 @@ export default function App() {
           🖥️ 在系统中显示
         </button>
       </div>
+
+      {/* v0.32：图片右键菜单（编辑器内图片） */}
+      {mediaMenu && (
+        <div
+          ref={mediaMenuRef}
+          className="context-menu media-context-menu"
+          style={{ left: mediaMenu.x ?? 0, top: mediaMenu.y ?? 0 }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button onClick={mediaMenuAct.view}>🔍 查看大图</button>
+          <div className="context-menu-sep" />
+          <button onClick={mediaMenuAct.reveal}>🖥️ 在系统中显示</button>
+          <button onClick={mediaMenuAct.openDefault}>↗️ 用系统程序打开</button>
+          <button onClick={mediaMenuAct.saveAs}>💾 另存为…</button>
+          <button onClick={mediaMenuAct.copyRef}>📋 复制 Markdown 引用</button>
+          <div className="context-menu-sep" />
+          <button onClick={mediaMenuAct.replace}>🔄 替换图片…</button>
+          <button onClick={mediaMenuAct.renameAlt}>✏️ 修改说明文字</button>
+          <button onClick={mediaMenuAct.remove}>🗑️ 删除引用</button>
+        </div>
+      )}
+
+      {/* v0.32：图片大图灯箱 */}
+      {lightbox && <Lightbox src={lightbox.src} alt={lightbox.alt} onClose={() => setLightbox(null)} />}
     </div>
   );
 }

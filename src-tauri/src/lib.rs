@@ -86,6 +86,8 @@ pub fn run() {
             commands::file_info,
             commands::read_file_chunk,
             commands::copy_media_file,
+            commands::convert_heic,
+            commands::save_file_as,
             commands::save_image_b64,
             commands::save_clipboard_image_b64,
             commands::read_file_base64,

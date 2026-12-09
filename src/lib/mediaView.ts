@@ -72,12 +72,39 @@ export function normalizePath(p: string): string {
   return drive + (absolute ? sep : "") + out.join(sep);
 }
 
+/** v0.32：媒体交互事件（灯箱 / 右键）。Widget 不依赖 React，通过全局事件交给 App 层处理。 */
+export interface MediaEventDetail {
+  src: string;
+  ref: string;
+  alt: string;
+  tabId: string | null;
+  x?: number;
+  y?: number;
+}
+export function emitMediaLightbox(detail: MediaEventDetail) {
+  window.dispatchEvent(new CustomEvent("notepp.media-lightbox", { detail }));
+}
+export function emitMediaContext(detail: MediaEventDetail) {
+  window.dispatchEvent(new CustomEvent("notepp.media-context", { detail }));
+}
+
+/** v0.32：把引用解析为本地绝对路径（右键「在系统中显示 / 另存」用）；远程/base64 返回 null。 */
+export function resolveMediaPath(ref: string, docDir: string | null): string | null {
+  if (/^(https?|data|blob|asset):/i.test(ref)) return null;
+  let p = ref;
+  if (!/^[\\/]/.test(p) && !/^[A-Za-z]:/.test(p)) {
+    if (!docDir) return null; // 未保存文档无法定位相对路径
+    p = `${docDir.replace(/[\\/]+$/, "")}/${p}`;
+  }
+  return normalizePath(p);
+}
+
 class ImgWidget extends WidgetType {
-  constructor(readonly src: string, readonly alt: string) {
+  constructor(readonly src: string, readonly alt: string, readonly ref: string) {
     super();
   }
   eq(o: ImgWidget) {
-    return o.src === this.src && o.alt === this.alt;
+    return o.src === this.src && o.alt === this.alt && o.ref === this.ref;
   }
   toDOM() {
     const wrap = document.createElement("span");
@@ -85,9 +112,27 @@ class ImgWidget extends WidgetType {
     const img = document.createElement("img");
     img.src = this.src;
     img.alt = this.alt;
-    img.title = this.alt;
+    img.title = `${this.alt || "图片"} · 点击查看大图`;
     img.loading = "lazy";
     img.onerror = () => wrap.classList.add("cm-media-broken");
+    const tabIdOf = (el: EventTarget | null) =>
+      ((el as HTMLElement | null)?.closest?.(".editor-host") as HTMLElement | null)?.dataset?.tabId ?? null;
+    img.addEventListener("click", (e) => {
+      e.preventDefault();
+      emitMediaLightbox({ src: this.src, ref: this.ref, alt: this.alt, tabId: tabIdOf(e.currentTarget) });
+    });
+    img.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation(); // 不让编辑器通用右键菜单弹出
+      emitMediaContext({
+        src: this.src,
+        ref: this.ref,
+        alt: this.alt,
+        tabId: tabIdOf(e.currentTarget),
+        x: e.clientX,
+        y: e.clientY,
+      });
+    });
     wrap.appendChild(img);
     return wrap;
   }
@@ -186,7 +231,7 @@ function build(view: ViewUpdate["view"], docDir: string | null): DecorationSet {
       for (const m of text.matchAll(MD_IMG)) {
         const ref = m[2];
         if (!IMG_EXT.has(extOf(ref))) continue;
-        add(m, Decoration.replace({ widget: new ImgWidget(resolveMediaSrc(ref, docDir), m[1] || ref) }));
+        add(m, Decoration.replace({ widget: new ImgWidget(resolveMediaSrc(ref, docDir), m[1] || ref, ref) }));
       }
       for (const m of text.matchAll(MD_LINK)) {
         const ref = m[2];

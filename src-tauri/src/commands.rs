@@ -291,6 +291,88 @@ pub fn copy_media_file(src: String, doc_path: String) -> Result<String, String> 
     Ok(format!("media/{}", dest.file_name().unwrap().to_string_lossy()))
 }
 
+/// v0.32：把文件另存到指定路径（图片右键「另存为」用）。
+#[tauri::command]
+pub fn save_file_as(src: String, dest: String) -> Result<(), String> {
+    if !Path::new(&src).is_file() {
+        return Err(format!("源文件不存在：{}", src));
+    }
+    fs::copy(&src, &dest).map_err(|e| format!("另存失败：{}", e))?;
+    Ok(())
+}
+
+/// v0.32：把 HEIC/HEIF 图片转为 PNG 后保存到文档旁 media/ 目录。
+/// macOS 用系统自带 sips，Linux 尝试 ImageMagick（magick/convert），
+/// 都没有则报错提示用户先手动转换。返回相对引用 media/heic-xxx.png。
+#[tauri::command]
+pub fn convert_heic(src: String, doc_path: String) -> Result<String, String> {
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let src_path = Path::new(&src);
+    if !src_path.is_file() {
+        return Err(format!("文件不存在：{}", src));
+    }
+    let ext = src_path
+        .extension()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext != "heic" && ext != "heif" {
+        return Err(format!("不是 HEIC/HEIF 图片：{}", ext));
+    }
+
+    let doc_dir = Path::new(&doc_path)
+        .parent()
+        .ok_or_else(|| "无法确定文档目录".to_string())?;
+    let media_dir = doc_dir.join("media");
+    fs::create_dir_all(&media_dir).map_err(|e| format!("创建 media 目录失败：{}", e))?;
+
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut dest = media_dir.join(format!("heic-{}.png", ts));
+    let mut seq = 1;
+    while dest.exists() {
+        dest = media_dir.join(format!("heic-{}-{}.png", ts, seq));
+        seq += 1;
+    }
+    let dest_s = dest.to_string_lossy().to_string();
+
+    #[cfg(target_os = "macos")]
+    let converted = {
+        Command::new("sips")
+            .args(["-s", "format", "png", src.as_str(), "--out", dest_s.as_str()])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let converted = {
+        // Linux/Windows 常见 ImageMagick 两个命令名，逐个尝试
+        let mut ok = false;
+        for bin in ["magick", "convert"] {
+            if let Ok(out) = Command::new(bin).arg(&src).arg(&dest_s).output() {
+                if out.status.success() {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+        ok
+    };
+
+    if !converted || !dest.exists() {
+        let hint = if cfg!(target_os = "macos") {
+            "macOS 的 sips 转换失败，请确认文件未损坏。"
+        } else {
+            "当前系统没有可用的 HEIC 解码器（macOS 用 sips，Linux/Windows 需安装 ImageMagick）。请先手动转为 PNG/JPG 再插入。"
+        };
+        return Err(hint.to_string());
+    }
+    Ok(format!("media/{}", dest.file_name().unwrap().to_string_lossy()))
+}
+
 /// 把 base64 编码的图片解码后保存到文档旁 media/ 目录（AI 生图落盘，v0.25）。
 /// 返回相对引用 media/xxx.png
 #[tauri::command]

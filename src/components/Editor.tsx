@@ -91,6 +91,8 @@ interface Props {
   onFindInNote?: (text: string) => void;
   /** v0.31：剪贴板图片粘贴——返回已落盘的相对引用；返回 null 表示非图片/失败 */
   onPasteImage?: (data: { base64: string; mime: string }) => Promise<string | null>;
+  /** v0.32：本编辑器所属标签 id（图片灯箱/右键定位所属文档用） */
+  tabId?: string;
 }
 
 const languageComp = new Compartment();
@@ -366,6 +368,7 @@ export default function Editor({
   onWebSearch,
   onFindInNote,
   onPasteImage,
+  tabId,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const onPasteImageRef = useRef(onPasteImage);
@@ -953,6 +956,7 @@ export default function Editor({
     <div
       className="editor-host"
       data-col={columnMode ? "1" : "0"}
+      data-tab-id={tabId ?? ""}
       ref={hostRef}
       onContextMenu={handleContextMenu}
       onMouseDown={(e) => {

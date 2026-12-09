@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NotePP 功能手册 — v0.31.0</title>
+<title>NotePP 功能手册 — v0.32.0</title>
 <meta name="description" content="NotePP 功能使用手册：文件与标签、编辑体验、主题外观、查找替换、Markdown、对比预览、标注、宏、AI 辅助与系统便捷功能。">
 <link rel="icon" href="assets/icon.png">
 <style>
@@ -152,7 +152,7 @@
   <div class="wrap">
     <a class="back" href="index.html">← 返回首页</a>
     <div class="logo">Note<span>PP</span><span class="sub">功能手册</span></div>
-    <span class="ver-badge">v0.31.0</span>
+    <span class="ver-badge">v0.32.0</span>
     <div class="search-box">
       <input id="manual-search" type="search" placeholder="搜索功能：列编辑 / 主题 / 宏 / AI …" autocomplete="off" aria-label="搜索手册功能">
       <span class="search-count" id="search-count"></span>
@@ -183,9 +183,9 @@
   <main class="content">
     <header class="hero">
       <h1>NotePP <em>功能手册</em></h1>
-      <p class="sub">从文件管理到 AI 写作，一份覆盖全部功能的完整使用指南。对应版本 v0.31.0，适用于 macOS / Windows / Linux / Android。</p>
+      <p class="sub">从文件管理到 AI 写作，一份覆盖全部功能的完整使用指南。对应版本 v0.32.0，适用于 macOS / Windows / Linux / Android。</p>
       <div class="meta">
-        <span>当前版本 <b>v0.31.0</b></span>
+        <span>当前版本 <b>v0.32.0</b></span>
         <span><b>12</b> 大功能类别</span>
         <span>技术栈 <b>Tauri 2 + React 19 + CodeMirror 6</b></span>
         <span>数据 <b>全部本地存储</b></span>
@@ -268,6 +268,27 @@
         <div class="frow"><span class="flabel">是什么</span><span class="ftext">截图后无需先存盘：在编辑区按 <kbd>Ctrl/⌘+V</kbd>（或右键粘贴），剪贴板里的图片会<strong>自动保存到文档旁 <code>media/</code> 目录</strong>并插入 <code>![clipboard](media/clipboard-时间戳.png)</code> 引用。图片随文档走，支持 PNG / JPEG / WebP / GIF。</span></div>
         <div class="frow"><span class="flabel">怎么用</span><span class="ftext">先 <kbd>Ctrl+S</kbd> 保存文档（未保存时无落盘目录，会提示先保存），把截图复制到剪贴板，在编辑器光标处粘贴即可；粘贴图片会替换当前选区，普通文字复制粘贴完全不受影响。只读文档不支持粘贴图片。</span></div>
         <div class="path"><span class="badge">路径</span>编辑区 → 粘贴剪贴板图片 · 自动落盘 media/</div>
+      </div>
+
+      <div class="feature">
+        <h3><span class="ic">🔍</span>图片大图灯箱（v0.32）</h3>
+        <div class="frow"><span class="flabel">是什么</span><span class="ftext">编辑器里的图片缩略图现在可以<strong>点开看大图</strong>：弹出全屏灯箱，支持滚轮 / 按钮缩放、按住拖拽平移、<code>适应窗口</code> 与 <code>原始尺寸</code> 一键切换、左右旋转 90°、复位，并显示图片的实际像素尺寸。</span></div>
+        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">把光标移出图片所在行（该行显示原文便于编辑），点击缩略图即可打开。快捷键：<kbd>Esc</kbd> 关闭、<kbd>+</kbd>/<kbd>-</kbd> 缩放、<kbd>0</kbd> 适应窗口、<kbd>1</kbd> 原始尺寸、<kbd>R</kbd> 旋转。滚轮缩放、鼠标拖拽平移。</span></div>
+        <div class="path"><span class="badge">路径</span>编辑区 → 点击图片缩略图 → 大图灯箱</div>
+      </div>
+
+      <div class="feature">
+        <h3><span class="ic">🖱️</span>图片右键菜单（v0.32）</h3>
+        <div class="frow"><span class="flabel">是什么</span><span class="ftext">在编辑器内的图片上右键，提供 8 项操作：<strong>查看大图、在系统中显示、用系统程序打开、另存为…、复制 Markdown 引用、替换图片…、修改说明文字、删除引用</strong>。菜单会自动避开视口边缘，缩小窗口也不会被遮挡。</span></div>
+        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">「替换图片」会重新选择文件并落盘到 <code>media/</code>，自动改写文档中的引用，原引用无需手动编辑；「修改说明文字」改的是图片 <code>alt</code>；「删除引用」移除整行引用（图片文件本身不删除）。涉及磁盘的操作需先保存文档，未保存时会提示。</span></div>
+        <div class="path"><span class="badge">路径</span>编辑区 → 右键图片 → 选择操作</div>
+      </div>
+
+      <div class="feature">
+        <h3><span class="ic">📷</span>HEIC / HEIF 图片转码（v0.32）</h3>
+        <div class="frow"><span class="flabel">是什么</span><span class="ftext">iPhone / macOS 常见的 <code>.heic / .heif</code> 图片现在可以直接拖入或插入：应用会<strong>自动转成 PNG</strong> 保存到文档旁 <code>media/</code>（文件名 <code>heic-时间戳.png</code>）并插入引用，浏览器与预览都能正常显示。</span></div>
+        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">拖入 HEIC 文件，或通过「插入媒体」选择 HEIC 即可。macOS 使用系统自带 <code>sips</code> 转码，无需额外安装；Linux / Windows 需安装 ImageMagick（<code>magick</code> 或 <code>convert</code>），否则会提示先手动转为 PNG / JPG 再插入。</span></div>
+        <div class="path"><span class="badge">路径</span>拖入 HEIC / 插入媒体 → 自动转 PNG 落盘</div>
       </div>
 
       <div class="feature">
@@ -648,7 +669,7 @@ graph LR
       <div class="feature">
         <h3><span class="ic">🏷️</span>版本号显示</h3>
         <div class="frow"><span class="flabel">是什么</span><span class="ftext">设置对话框标题与菜单按钮提示中会显示当前版本号。</span></div>
-        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">打开「设置」即可看到 <code>v0.31.0</code>；本手册顶部同样标注当前版本。</span></div>
+        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">打开「设置」即可看到 <code>v0.32.0</code>；本手册顶部同样标注当前版本。</span></div>
         <div class="path"><span class="badge">路径</span>菜单栏「设置」标题处</div>
       </div>
 
