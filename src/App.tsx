@@ -1122,6 +1122,9 @@ export default function App() {
 
 
 
+  /** 正在打开中的路径：防止 drain 与事件几乎同时到达时重复开标签（v0.33） */
+  const openingPathsRef = useRef<Set<string>>(new Set());
+
   /** 打开单个路径（去重：已打开则激活；媒体文件以只读查看标签打开 v0.30） */
   const openPath = useCallback(async (path: string) => {
     const existing = tabs.find((t) => t.path === path);
@@ -1129,66 +1132,73 @@ export default function App() {
       setActiveId(existing.id);
       return;
     }
-    // v0.30：图片/音频/视频 → 媒体查看标签（引用渲染，不动原文件）
-    const kind = mediaKindOf(path);
-    if (kind) {
-      const tab: FileTab = {
-        id: newId(),
-        path,
-        name: baseName(path),
-        content: "",
-        dirty: false,
-        encoding: "UTF-8",
-        bom: false,
-        eol: "LF",
-        readOnly: true,
-        mediaTab: true,
-      };
-      setTabs((ts) => [...ts, tab]);
-      setActiveId(tab.id);
-      return;
-    }
+    // 同一路径正在异步打开：跳过本次，等待进行中的那次完成并激活（v0.33）
+    if (openingPathsRef.current.has(path)) return;
+    openingPathsRef.current.add(path);
     try {
-      const { size } = await fileInfo(path);
-      if (size > LARGE_FILE_LIMIT) {
-        const first = await readFileChunk(path, 0, LARGE_FILE_CHUNK);
-        pushRecent(path);
-        setRecent(getRecent());
-        setLibrary((prev) => upsertFile(prev, path, first));
+      // v0.30：图片/音频/视频 → 媒体查看标签（引用渲染，不动原文件）
+      const kind = mediaKindOf(path);
+      if (kind) {
         const tab: FileTab = {
           id: newId(),
           path,
-          name: `${baseName(path)}（大文件）`,
-          content: first,
+          name: baseName(path),
+          content: "",
           dirty: false,
           encoding: "UTF-8",
           bom: false,
           eol: "LF",
           readOnly: true,
-          large: { total: size, loaded: Math.min(size, LARGE_FILE_CHUNK) },
+          mediaTab: true,
         };
         setTabs((ts) => [...ts, tab]);
         setActiveId(tab.id);
         return;
       }
-      const res = await readTextFile(path);
-      pushRecent(path);
-      setRecent(getRecent());
-      setLibrary((prev) => upsertFile(prev, path, res.content));
-      const tab: FileTab = {
-        id: newId(),
-        path,
-        name: baseName(path),
-        content: res.content,
-        dirty: false,
-        encoding: res.encoding,
-        bom: res.bom,
-        eol: (["LF", "CRLF", "CR", "MIXED"].includes(res.eol) ? res.eol : "LF") as FileTab["eol"],
-      };
-      setTabs((ts) => [...ts, tab]);
-      setActiveId(tab.id);
-    } catch (e) {
-      alert(`打开文件失败：${e}`);
+      try {
+        const { size } = await fileInfo(path);
+        if (size > LARGE_FILE_LIMIT) {
+          const first = await readFileChunk(path, 0, LARGE_FILE_CHUNK);
+          pushRecent(path);
+          setRecent(getRecent());
+          setLibrary((prev) => upsertFile(prev, path, first));
+          const tab: FileTab = {
+            id: newId(),
+            path,
+            name: `${baseName(path)}（大文件）`,
+            content: first,
+            dirty: false,
+            encoding: "UTF-8",
+            bom: false,
+            eol: "LF",
+            readOnly: true,
+            large: { total: size, loaded: Math.min(size, LARGE_FILE_CHUNK) },
+          };
+          setTabs((ts) => [...ts, tab]);
+          setActiveId(tab.id);
+          return;
+        }
+        const res = await readTextFile(path);
+        pushRecent(path);
+        setRecent(getRecent());
+        setLibrary((prev) => upsertFile(prev, path, res.content));
+        const tab: FileTab = {
+          id: newId(),
+          path,
+          name: baseName(path),
+          content: res.content,
+          dirty: false,
+          encoding: res.encoding,
+          bom: res.bom,
+          eol: (["LF", "CRLF", "CR", "MIXED"].includes(res.eol) ? res.eol : "LF") as FileTab["eol"],
+        };
+        setTabs((ts) => [...ts, tab]);
+        setActiveId(tab.id);
+      } catch (e) {
+        alert(`打开文件失败：${e}`);
+      }
+    } finally {
+      openingPathsRef.current.delete(path);
     }
   }, [tabs]);
 
@@ -1334,38 +1344,47 @@ export default function App() {
     }
   }, [setTabMessage]);
 
-  // 系统传入路径：启动时 drain 一次（冷启动竞态兜底）+ 运行中监听 open-files 事件
+  // 系统传入路径：v0.33 修复冷启动竞态——先注册监听，再 drain 缓冲。
+  // 监听注册前发出的事件仍留在后端 state，由 drain 兜底；注册后发出的事件由 listener 处理。
+  // 两条路径最终都走 openPath，已有去重，重复到达不会开重复标签。
   const handleSystemPathsRef = useRef(handleSystemPaths);
   useEffect(() => {
     handleSystemPathsRef.current = handleSystemPaths;
   }, [handleSystemPaths]);
   const drainedRef = useRef(false);
   useEffect(() => {
-    if (!drainedRef.current) {
-      drainedRef.current = true;
-      void (async () => {
-        try {
-          const paths = await drainOpenedPaths();
-          if (paths.length) await handleSystemPathsRef.current(paths);
-        } catch {
-          /* 浏览器环境无此命令 */
-        }
-      })();
-    }
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
-    import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<string[]>("open-files", (e) => {
+
+    void (async () => {
+      // 1) 先注册 open-files 监听，确保注册之后的事件不丢
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        const fn = await listen<string[]>("open-files", (e) => {
           void handleSystemPathsRef.current(e.payload ?? []);
-        })
-      )
-      .then((fn) => {
-        unlisten = fn ?? null;
-      })
-      .catch(() => {
-        /* 浏览器/测试环境 */
-      });
+        });
+        if (cancelled) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+      } catch {
+        /* 浏览器/测试环境：无 Tauri 事件能力，继续走 drain 兜底 */
+      }
+
+      // 2) 监听就绪后再取一次缓冲，兜住注册之前已发出的事件（macOS 冷启动 Opened）
+      if (cancelled || drainedRef.current) return;
+      drainedRef.current = true;
+      try {
+        const paths = await drainOpenedPaths();
+        if (paths.length) await handleSystemPathsRef.current(paths);
+      } catch {
+        /* 浏览器环境无此命令 */
+      }
+    })();
+
     return () => {
+      cancelled = true;
       try {
         unlisten?.();
       } catch {

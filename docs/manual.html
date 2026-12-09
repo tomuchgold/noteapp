@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NotePP 功能手册 — v0.32.0</title>
+<title>NotePP 功能手册 — v0.33.0</title>
 <meta name="description" content="NotePP 功能使用手册：文件与标签、编辑体验、主题外观、查找替换、Markdown、对比预览、标注、宏、AI 辅助与系统便捷功能。">
 <link rel="icon" href="assets/icon.png">
 <style>
@@ -152,7 +152,7 @@
   <div class="wrap">
     <a class="back" href="index.html">← 返回首页</a>
     <div class="logo">Note<span>PP</span><span class="sub">功能手册</span></div>
-    <span class="ver-badge">v0.32.0</span>
+    <span class="ver-badge">v0.33.0</span>
     <div class="search-box">
       <input id="manual-search" type="search" placeholder="搜索功能：列编辑 / 主题 / 宏 / AI …" autocomplete="off" aria-label="搜索手册功能">
       <span class="search-count" id="search-count"></span>
@@ -183,9 +183,9 @@
   <main class="content">
     <header class="hero">
       <h1>NotePP <em>功能手册</em></h1>
-      <p class="sub">从文件管理到 AI 写作，一份覆盖全部功能的完整使用指南。对应版本 v0.32.0，适用于 macOS / Windows / Linux / Android。</p>
+      <p class="sub">从文件管理到 AI 写作，一份覆盖全部功能的完整使用指南。对应版本 v0.33.0，适用于 macOS / Windows / Linux / Android。</p>
       <div class="meta">
-        <span>当前版本 <b>v0.32.0</b></span>
+        <span>当前版本 <b>v0.33.0</b></span>
         <span><b>12</b> 大功能类别</span>
         <span>技术栈 <b>Tauri 2 + React 19 + CodeMirror 6</b></span>
         <span>数据 <b>全部本地存储</b></span>
@@ -248,9 +248,11 @@
 
       <div class="feature">
         <h3><span class="ic">📎</span>系统文件关联与单实例</h3>
-        <div class="frow"><span class="flabel">是什么</span><span class="ftext">安装后，<code>txt / md / log / json / yaml / toml / csv / html / css / js / ts / py / rs / go / java / c / cpp / sh / sql</code> 等常见文本格式可在系统里「打开方式」中选择 NotePP；双击文件即可打开。同时应用为<strong>单实例</strong>：重复打开文件不会另起新窗口，而是在已开窗口里新增标签。</span></div>
-        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">双击文件或在「打开方式」里选 NotePP；传入的是文件夹时自动打开侧栏目录树；macOS 上 Finder 双击同样生效。</span></div>
-        <div class="path"><span class="badge">路径</span>系统文件管理器 → 打开方式 → NotePP</div>
+        <div class="frow"><span class="flabel">是什么</span><span class="ftext">安装后，<code>txt / md / log / json / yaml / toml / csv / html / css / js / ts / py / rs / go / java / c / cpp / sh / sql</code> 等常见文本格式可在系统里「打开方式」中选择 NotePP；双击文件即可打开。同时应用为<strong>单实例</strong>：重复打开文件不会另起新窗口，而是在已开窗口里新增标签。<b>v0.33 起</b>修复冷启动竞态：先建立事件监听再读取启动参数，无论文件事件早到或晚到都能正确加载。</span></div>
+        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">双击文件或在「打开方式」里选 NotePP；传入的是文件夹时自动打开侧栏目录树；macOS 上 Finder 双击同样生效。Windows 下双击已关联的 <code>.txt/.md</code> 等格式可直接打开，盘符路径不会再丢失。</span></div>
+        <div class="frow"><span class="flabel">无扩展名文件</span><span class="ftext">macOS Launch Services 与 Windows「打开方式」都<strong>依赖扩展名 / UTI</strong>，没有扩展名的文件无法可靠注册为系统双击目标。这类文件请用 <b>NotePP 软件内打开</b>：菜单「文件 → 打开…」(<kbd>Ctrl+O</kbd>)、直接拖入窗口，或在侧栏文件树里点击。</span></div>
+        <div class="frow"><span class="flabel">通用关联</span><span class="ftext">NotePP <strong>不注册 <code>* / public.item</code> 之类的全局通配关联</strong>，以免劫持图片、安装包、视频等所有文件类型。仅对上方列出的文本 / 代码类扩展名声明关联；其他类型可用系统「打开方式 → 其他应用」临时选择 NotePP，或拖入窗口。</span></div>
+        <div class="path"><span class="badge">路径</span>系统文件管理器 → 打开方式 → NotePP　<span class="badge">无扩展名</span>软件内 Ctrl+O / 拖入</div>
       </div>
 
       <div class="tip"><b>macOS 提示：</b>首次安装 dmg 后如果提示「"NotePP"已损坏，无法打开」或「无法验证开发者」，在终端执行以下命令解除系统隔离标记，再打开即可（只需执行一次）：<br>
@@ -669,7 +671,7 @@ graph LR
       <div class="feature">
         <h3><span class="ic">🏷️</span>版本号显示</h3>
         <div class="frow"><span class="flabel">是什么</span><span class="ftext">设置对话框标题与菜单按钮提示中会显示当前版本号。</span></div>
-        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">打开「设置」即可看到 <code>v0.32.0</code>；本手册顶部同样标注当前版本。</span></div>
+        <div class="frow"><span class="flabel">怎么用</span><span class="ftext">打开「设置」即可看到 <code>v0.33.0</code>；本手册顶部同样标注当前版本。</span></div>
         <div class="path"><span class="badge">路径</span>菜单栏「设置」标题处</div>
       </div>
 

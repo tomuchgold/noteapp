@@ -37,6 +37,29 @@ fn emit_open_paths(target: &tauri::AppHandle, paths: Vec<String>) {
     let _ = target.emit("open-files", &paths);
 }
 
+/// 判断 argv 项是否为本地文件系统路径（而非 URL）。
+///
+/// v0.33 修复：`url::Url::parse` 会把 Windows 盘符路径 `C:\a.txt` / `C:/a.txt`
+/// 误判成 scheme 为 `c` 的 URL，且 `to_file_path()` 必然失败；旧代码随后
+/// `continue` 会把这些路径静默丢弃，导致 Windows 双击文件 / 二次启动传参无效。
+/// 因此必须先做本地路径识别，再尝试 URL 解析。
+fn is_local_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    // 盘符路径 C:\foo 或 C:/foo
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') {
+        return true;
+    }
+    // UNC 路径 \\server\share 或 //server/share
+    if s.starts_with("\\\\") || s.starts_with("//") {
+        return true;
+    }
+    // POSIX 绝对路径
+    if s.starts_with('/') {
+        return true;
+    }
+    false
+}
+
 /// 解析 argv → 文件/文件夹路径（跳过程序名与 `-` 开头的开关，兼容 file:// URL）
 fn extract_file_paths(argv: &[String]) -> Vec<String> {
     let mut out = Vec::new();
@@ -44,9 +67,17 @@ fn extract_file_paths(argv: &[String]) -> Vec<String> {
         if raw.starts_with('-') {
             continue;
         }
+        // 本地路径优先，避免 Windows 盘符被当成 URL scheme（v0.33）
+        if is_local_path(raw) {
+            push_unique(&mut out, &PathBuf::from(raw));
+            continue;
+        }
+        // 其次才按 URL 处理；仅接受 file scheme，非 file URL 直接丢弃
         if let Ok(url) = url::Url::parse(raw) {
-            if let Ok(path) = url.to_file_path() {
-                push_unique(&mut out, &path);
+            if url.scheme() == "file" {
+                if let Ok(path) = url.to_file_path() {
+                    push_unique(&mut out, &path);
+                }
             }
             continue;
         }
@@ -129,4 +160,49 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(rest: &[&str]) -> Vec<String> {
+        let mut v = vec!["notepp".to_string()];
+        v.extend(rest.iter().map(|s| s.to_string()));
+        v
+    }
+
+    #[test]
+    fn local_path_detection() {
+        assert!(is_local_path(r"C:\Users\me\a.txt"));
+        assert!(is_local_path("C:/Users/me/a.txt"));
+        assert!(is_local_path("d:/tmp/b.md"));
+        assert!(is_local_path(r"\\server\share\c.txt"));
+        assert!(is_local_path("//server/share/c.txt"));
+        assert!(is_local_path("/home/me/d.txt"));
+        assert!(!is_local_path("file:///home/me/d.txt"));
+        assert!(!is_local_path("https://example.com/a.txt"));
+        assert!(!is_local_path("--flag"));
+    }
+
+    #[test]
+    fn windows_drive_paths_are_kept() {
+        let got = extract_file_paths(&args(&[r"C:\Users\me\a.txt", "D:/tmp/b.md"]));
+        assert_eq!(got.len(), 2, "盘符路径不应被当成 URL scheme 丢弃: {:?}", got);
+        assert!(got.iter().any(|p| p.contains("a.txt")), "{:?}", got);
+        assert!(got.iter().any(|p| p.contains("b.md")), "{:?}", got);
+    }
+
+    #[test]
+    fn unix_paths_file_urls_switches_and_dedup() {
+        let got = extract_file_paths(&args(&[
+            "--hidden",
+            "/home/me/a.txt",
+            "file:///home/me/b.md",
+            "/home/me/a.txt",
+        ]));
+        assert_eq!(got.len(), 2, "应忽略开关并去重: {:?}", got);
+        assert!(got.iter().any(|p| p.ends_with("a.txt")), "{:?}", got);
+        assert!(got.iter().any(|p| p.ends_with("b.md")), "{:?}", got);
+    }
 }
